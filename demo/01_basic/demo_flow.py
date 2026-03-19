@@ -6,38 +6,36 @@ Shows 3 analysis arms running concurrently, each blocked by a different thing:
   Arm B: "Random forest sweep"  — blocked by compute    (computing → waiting-on-me, takes longer)
   Arm C: "Feature importance"   — blocked by Claude     (waiting-on-claude → waiting-on-me)
 
+Each arm generates a matplotlib figure that gets attached as an artifact and
+embedded in the batch report.
+
 Requires:
-  1. labctl server running:  labctl serve
-  2. (optional) scikit-learn: pip install scikit-learn
-     Without sklearn, the demo uses simulated results but the workflow is identical.
+  labctl serve            (running in another terminal)
+  scikit-learn, matplotlib  (uv pip install scikit-learn matplotlib)
 
 Usage:
-  python demo/01_basic/demo_flow.py
+  .venv/bin/python demo/01_basic/demo_flow.py
 """
 
-import random
 import sys
 import threading
 import time
+from pathlib import Path
 
+import matplotlib
+import matplotlib.pyplot as plt
 import requests
+from sklearn.datasets import load_iris
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import ConfusionMatrixDisplay, confusion_matrix
+from sklearn.model_selection import GridSearchCV, cross_val_score, train_test_split
+
+matplotlib.use("Agg")  # non-interactive backend — no display needed
 
 BASE = "http://localhost:8450"
 PROJECT = "iris"
-
-
-# ── sklearn is optional — fall back to simulated results ──────────────────────
-
-try:
-    from sklearn.datasets import load_iris
-    from sklearn.ensemble import RandomForestClassifier
-    from sklearn.linear_model import LogisticRegression
-    from sklearn.model_selection import GridSearchCV, cross_val_score
-
-    SKLEARN = True
-except ImportError:
-    SKLEARN = False
-    print("[demo] scikit-learn not installed — using simulated results\n")
+ARTIFACTS = Path.home() / ".labctl" / "artifacts"
 
 
 # ── API helper ─────────────────────────────────────────────────────────────────
@@ -53,6 +51,24 @@ def api(method, path, **kwargs):
         sys.exit(1)
 
 
+def save_fig(task_id: str, name: str) -> Path:
+    """Save current matplotlib figure to the labctl artifacts dir."""
+    dest = ARTIFACTS / task_id
+    dest.mkdir(parents=True, exist_ok=True)
+    path = dest / name
+    plt.savefig(path, dpi=120, bbox_inches="tight")
+    plt.close()
+    return path
+
+
+def attach_plot(task_id: str, path: Path, description: str):
+    api("post", f"/tasks/{task_id}/artifacts", json={
+        "artifact_type": "plot",
+        "path": str(path),
+        "description": description,
+    })
+
+
 # ── Analysis arms ──────────────────────────────────────────────────────────────
 
 def arm_a(task_id):
@@ -60,19 +76,28 @@ def arm_a(task_id):
     print(f"[A] Fitting logistic regression on iris... ({task_id})")
     time.sleep(4)
 
-    if SKLEARN:
-        iris = load_iris()
-        scores = cross_val_score(
-            LogisticRegression(max_iter=200), iris.data, iris.target, cv=5
-        )
-        acc, std = scores.mean(), scores.std()
-    else:
-        acc, std = round(random.uniform(0.94, 0.98), 3), round(random.uniform(0.01, 0.03), 3)
+    iris = load_iris()
+    X_train, X_test, y_train, y_test = train_test_split(
+        iris.data, iris.target, test_size=0.3, random_state=42
+    )
+    clf = LogisticRegression(max_iter=200)
+    clf.fit(X_train, y_train)
+
+    scores = cross_val_score(clf, iris.data, iris.target, cv=5)
+    acc, std = scores.mean(), scores.std()
+
+    # Confusion matrix plot
+    cm = confusion_matrix(y_test, clf.predict(X_test))
+    fig, ax = plt.subplots(figsize=(5, 4))
+    ConfusionMatrixDisplay(cm, display_labels=iris.target_names).plot(ax=ax, colorbar=False)
+    ax.set_title(f"Logistic Regression — CV acc {acc:.3f} ± {std:.3f}")
+    path = save_fig(task_id, "confusion_matrix.png")
 
     log = f"5-fold CV accuracy: {acc:.3f} ± {std:.3f}"
     api("post", f"/tasks/{task_id}/log", json={"content": log, "source": "demo"})
+    attach_plot(task_id, path, "Confusion matrix (held-out test set)")
     api("patch", f"/tasks/{task_id}", json={"status": "waiting-on-me"})
-    print(f"[A] {log} → waiting-on-me")
+    print(f"[A] {log} — plot attached → waiting-on-me")
 
 
 def arm_b(task_id):
@@ -80,23 +105,40 @@ def arm_b(task_id):
     print(f"[B] Running random forest grid search... ({task_id})")
     time.sleep(7)
 
-    if SKLEARN:
-        iris = load_iris()
-        param_grid = {"n_estimators": [10, 50, 100], "max_depth": [2, 4, None]}
-        gs = GridSearchCV(
-            RandomForestClassifier(random_state=42), param_grid, cv=5
-        )
-        gs.fit(iris.data, iris.target)
-        best_params = gs.best_params_
-        acc = gs.best_score_
-    else:
-        best_params = {"max_depth": None, "n_estimators": 100}
-        acc = round(random.uniform(0.95, 0.99), 3)
+    iris = load_iris()
+    param_grid = {"n_estimators": [10, 50, 100], "max_depth": [2, 4, None]}
+    gs = GridSearchCV(
+        RandomForestClassifier(random_state=42), param_grid, cv=5, refit=True
+    )
+    gs.fit(iris.data, iris.target)
 
-    log = f"Best params: {best_params}. CV accuracy: {acc:.3f}"
+    # Heatmap of mean CV scores over the grid
+    import numpy as np
+    results = gs.cv_results_
+    n_depths = len(param_grid["max_depth"])
+    n_trees = len(param_grid["n_estimators"])
+    scores_grid = gs.cv_results_["mean_test_score"].reshape(n_depths, n_trees)
+
+    fig, ax = plt.subplots(figsize=(6, 4))
+    im = ax.imshow(scores_grid, vmin=0.9, vmax=1.0, cmap="YlGn")
+    ax.set_xticks(range(n_trees))
+    ax.set_xticklabels(param_grid["n_estimators"])
+    ax.set_yticks(range(n_depths))
+    ax.set_yticklabels(["2", "4", "None"])
+    ax.set_xlabel("n_estimators")
+    ax.set_ylabel("max_depth")
+    ax.set_title("Random Forest grid search — mean CV accuracy")
+    for i in range(n_depths):
+        for j in range(n_trees):
+            ax.text(j, i, f"{scores_grid[i, j]:.3f}", ha="center", va="center", fontsize=9)
+    plt.colorbar(im, ax=ax)
+    path = save_fig(task_id, "grid_search_heatmap.png")
+
+    log = f"Best: {gs.best_params_}. CV accuracy: {gs.best_score_:.3f}"
     api("post", f"/tasks/{task_id}/log", json={"content": log, "source": "demo"})
+    attach_plot(task_id, path, "Grid search CV accuracy heatmap")
     api("patch", f"/tasks/{task_id}", json={"status": "waiting-on-me"})
-    print(f"[B] {log} → waiting-on-me")
+    print(f"[B] {log} — plot attached → waiting-on-me")
 
 
 def arm_c(task_id):
@@ -104,29 +146,33 @@ def arm_c(task_id):
     print(f"[C] Claude analyzing feature importances... ({task_id})")
     time.sleep(3)
 
-    if SKLEARN:
-        iris = load_iris()
-        rf = RandomForestClassifier(n_estimators=100, random_state=42)
-        rf.fit(iris.data, iris.target)
-        ranked = sorted(
-            zip(iris.feature_names, rf.feature_importances_),
-            key=lambda x: x[1],
-            reverse=True,
-        )
-        summary = ", ".join(f"{n}: {v:.3f}" for n, v in ranked)
-    else:
-        features = [
-            ("petal length (cm)", 0.441),
-            ("petal width (cm)", 0.419),
-            ("sepal length (cm)", 0.095),
-            ("sepal width (cm)", 0.045),
-        ]
-        summary = ", ".join(f"{n}: {v:.3f}" for n, v in features)
+    iris = load_iris()
+    rf = RandomForestClassifier(n_estimators=100, random_state=42)
+    rf.fit(iris.data, iris.target)
 
+    importances = rf.feature_importances_
+    ranked_idx = importances.argsort()[::-1]
+    names = [iris.feature_names[i] for i in ranked_idx]
+    vals = importances[ranked_idx]
+
+    # Horizontal bar chart
+    fig, ax = plt.subplots(figsize=(6, 3))
+    colors = ["#2196F3" if i == 0 else "#90CAF9" for i in range(len(names))]
+    ax.barh(names[::-1], vals[::-1], color=colors[::-1])
+    ax.set_xlabel("Mean decrease in impurity")
+    ax.set_title("Feature importances — Random Forest (iris)")
+    ax.set_xlim(0, vals[0] * 1.2)
+    for i, (n, v) in enumerate(zip(names[::-1], vals[::-1])):
+        ax.text(v + 0.005, i, f"{v:.3f}", va="center", fontsize=9)
+    plt.tight_layout()
+    path = save_fig(task_id, "feature_importances.png")
+
+    summary = ", ".join(f"{n}: {v:.3f}" for n, v in zip(names, vals))
     log = f"Feature importances (descending): {summary}"
     api("post", f"/tasks/{task_id}/log", json={"content": log, "source": "claude-code"})
+    attach_plot(task_id, path, "Feature importance bar chart")
     api("patch", f"/tasks/{task_id}", json={"status": "waiting-on-me"})
-    print(f"[C] {log} → waiting-on-me")
+    print(f"[C] Feature importances logged — plot attached → waiting-on-me")
 
 
 # ── Main ───────────────────────────────────────────────────────────────────────
@@ -176,7 +222,7 @@ def main():
         t.join()
 
     print()
-    print("All arms complete. Generating batch report...")
+    print("All arms complete — generating batch report...")
 
     report = api("post", "/reports", json={
         "project": PROJECT,
@@ -184,10 +230,8 @@ def main():
         "format": "html",
     })
 
-    print(f"\nReport saved: {report['report_path']}")
-    print(f"Report URL:  {report['report_url']}")
-    print()
-    print(report["markdown"])
+    print(f"\nReport: {report['report_path']}")
+    print(f"URL:    {report['report_url']}")
 
 
 if __name__ == "__main__":
