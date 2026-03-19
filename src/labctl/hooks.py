@@ -224,6 +224,46 @@ cat ~/.labctl/sessions/$CLAUDE_SESSION_ID 2>/dev/null
 ```
 """
 
+REPORT_SKILL_CONTENT = """\
+# labctl-report — generate report and interpret results
+
+Infer the current project name, generate an HTML report, read task artifacts,
+write a scientific interpretation, and attach it.
+
+## Steps
+
+1. Infer the project name from git:
+```bash
+PROJECT=$(git remote get-url origin 2>/dev/null | sed 's/.*\\///' | sed 's/\\.git//' || basename "$PWD")
+```
+
+2. List tasks to find IDs:
+```bash
+labctl ls --project $PROJECT
+```
+
+3. Read artifacts from each task:
+```bash
+labctl show <task-id>   # repeat for each task
+```
+
+4. Generate the HTML report:
+```bash
+labctl report --project $PROJECT --format html
+```
+
+5. Write a 3–4 sentence scientific interpretation of the results based on
+   the text artifacts you read. It should cover the key quantitative findings
+   and any implications for downstream analysis.
+
+6. Attach the interpretation to the most recently completed or summary task:
+```bash
+labctl artifact <task-id> text "<interpretation>" -d "Claude interpretation"
+```
+
+7. Print only the interpretation text, nothing else.
+"""
+
 HOOKS_CONFIG = {
     "hooks": {
         "PreToolUse": [
@@ -271,6 +311,10 @@ def write_claude_integration() -> None:
     skill_path = COMMANDS_DIR / "labctl.md"
     skill_path.write_text(SKILL_CONTENT)
     click.echo(f"✓ Wrote Claude Code skill: {skill_path}")
+
+    report_skill_path = COMMANDS_DIR / "labctl-report.md"
+    report_skill_path.write_text(REPORT_SKILL_CONTENT)
+    click.echo(f"✓ Wrote Claude Code skill: {report_skill_path}")
 
     # Patch settings.json
     existing: dict = {}

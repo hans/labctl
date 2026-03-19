@@ -6,6 +6,9 @@ dist/
 build/
 .eggs/
 
+# Snakemake
+.snakemake
+
 # Virtual environments
 .venv/
 venv/

@@ -1,0 +1,73 @@
+"""
+Snakemake pipeline: ephys tuning + SNR demo
+
+Two parallel analyses run after synthetic data generation, then a summary
+merges both. Each rule is wrapped by `labctl run` for task lifecycle tracking;
+analysis scripts emit their own logs and artifacts via $LABCTL_TASK_ID.
+
+Usage:
+    snakemake --cores 2
+"""
+
+PROJECT = "ephys-demo"
+
+CLAUDE = "~/.local/bin/claude"
+
+rule all:
+    input:
+        "results/interpretation.txt",
+
+
+rule generate_data:
+    output:
+        "data/spikes.npz",
+    shell:
+        "python scripts/generate_data.py {output}"
+
+
+rule tuning_curves:
+    input:
+        "data/spikes.npz",
+    output:
+        "results/tuning_curves.png",
+        "results/tuning_stats.json",
+    shell:
+        "labctl run --name 'Tuning Curves' --project {PROJECT} -- "
+        "python scripts/tuning_curves.py {input} {output}"
+
+
+rule signal_to_noise:
+    input:
+        "data/spikes.npz",
+    output:
+        "results/snr_histogram.png",
+        "results/snr_stats.json",
+    shell:
+        "labctl run --name 'Signal to Noise' --project {PROJECT} -- "
+        "python scripts/signal_to_noise.py {input} {output}"
+
+
+rule summarize:
+    input:
+        tuning_png="results/tuning_curves.png",
+        tuning_json="results/tuning_stats.json",
+        snr_png="results/snr_histogram.png",
+        snr_json="results/snr_stats.json",
+    output:
+        "results/summary.png",
+        "results/summary_stats.json",
+    shell:
+        "labctl run --name 'Summary' --project {PROJECT} -- "
+        "python scripts/summarize.py {input.tuning_json} {input.snr_json} {output}"
+
+
+rule interpret:
+    """Invoke Claude non-interactively to generate the HTML report and attach a
+    scientific interpretation as a text artifact on the Summary task."""
+    input:
+        "results/summary.png",
+        "results/summary_stats.json",
+    output:
+        "results/interpretation.txt",
+    shell:
+        "{CLAUDE} -p '/labctl-report' --allowedTools Bash > {output}"

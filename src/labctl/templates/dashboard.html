@@ -228,6 +228,9 @@
             <span class="text-gray-500 flex-1" x-text="task.name"></span>
             <span class="text-xs text-gray-400" x-text="sinceUpdated(task)"></span>
           </div>
+          <div x-show="expanded.has(task.id)" x-collapse>
+            <div x-html="renderTaskDetail(task)" class="px-4 pb-3 text-sm text-gray-700 border-t border-gray-100 pt-2"></div>
+          </div>
         </div>
       </template>
     </div>
