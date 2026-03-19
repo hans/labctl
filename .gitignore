@@ -25,3 +25,14 @@ config.toml
 .vscode/
 .idea/
 *.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# labctl runtime files
+labctl.db
+labctl.db-shm
+labctl.db-wal
+*.log
