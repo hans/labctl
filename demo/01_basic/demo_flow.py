@@ -183,6 +183,8 @@ def main():
     print("=" * 60)
     print()
 
+    demo_script = str(Path(__file__).resolve())
+
     # Register all three tasks up front
     a = api("post", "/tasks", json={
         "name": "Logistic regression baseline",
@@ -190,6 +192,7 @@ def main():
         "status": "computing",
         "source": "demo",
         "description": "5-fold CV of logistic regression on iris dataset",
+        "script_path": demo_script,
     })
     b = api("post", "/tasks", json={
         "name": "Random forest sweep",
@@ -197,6 +200,7 @@ def main():
         "status": "computing",
         "source": "demo",
         "description": "Grid search over n_estimators and max_depth",
+        "tmux_session": "iris-rf",
     })
     c = api("post", "/tasks", json={
         "name": "Feature importance analysis",
@@ -204,6 +208,7 @@ def main():
         "status": "waiting-on-claude",
         "source": "claude-code",
         "description": "Claude ranks iris features by RF importance",
+        "script_path": demo_script,
     })
 
     print(f"Registered: {a['id']}  {b['id']}  {c['id']}")
