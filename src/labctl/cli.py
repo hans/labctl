@@ -266,7 +266,7 @@ def artifact(task_id: str, artifact_type: str, path_or_text: str, description: s
     """
     body: dict = {"artifact_type": artifact_type}
     if artifact_type in ("plot", "file"):
-        body["path"] = path_or_text
+        body["path"] = str(Path(path_or_text).resolve())
     else:
         body["content"] = path_or_text
     if description:
@@ -455,7 +455,9 @@ def run(command: tuple[str, ...], name: str, project: str, tmux: str | None, sou
 
     start = time.time()
     try:
-        result = subprocess.run(list(command))
+        env = os.environ.copy()
+        env["LABCTL_TASK_ID"] = task_id
+        result = subprocess.run(list(command), env=env)
         elapsed = time.time() - start
         exit_code = result.returncode
     except FileNotFoundError as e:

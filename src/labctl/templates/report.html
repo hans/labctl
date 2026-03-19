@@ -77,6 +77,22 @@
     button.copy-btn:hover { background: #0f172a; }
     button.copy-btn:active { background: #334155; }
 
+    /* Task action toolbar */
+    .task-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; padding: 0.5rem 1rem 0.75rem; border-top: 1px solid #fef3c7; }
+    .action-btn {
+      display: inline-block; border: none; padding: 3px 10px; border-radius: 5px;
+      font-size: 0.75rem; font-weight: 600; cursor: pointer; font-family: inherit;
+      text-decoration: none; line-height: 1.6;
+    }
+    .action-btn-done { background: #d1fae5; color: #065f46; }
+    .action-btn-done:hover { background: #a7f3d0; }
+    .action-btn-vscode { background: #ede9fe; color: #5b21b6; }
+    .action-btn-vscode:hover { background: #ddd6fe; }
+    .tmux-snippet { font-size: 0.75rem; color: #6b7280; display: flex; align-items: center; gap: 0.3rem; }
+    .tmux-snippet code { background: #f3f4f6; padding: 1px 5px; border-radius: 3px; font-size: 0.75rem; }
+    .tmux-copy { background: none; border: none; cursor: pointer; color: #9ca3af; font-size: 0.85rem; padding: 0; }
+    .tmux-copy:hover { color: #374151; }
+
     /* Collapsible task body */
     .task-body { display: block; }
     .task-body.collapsed { display: none; }
@@ -186,6 +202,23 @@
     </div>
     {% endif %}
   </div>
+
+  {% if task.status == 'waiting-on-me' %}
+  <div class="task-actions">
+    <button class="action-btn action-btn-done" onclick="markDone('{{ task.id }}', this)">Mark Done</button>
+    {% if task.vscode_uri %}
+    <a class="action-btn action-btn-vscode" href="{{ task.vscode_uri }}">Open in VSCode</a>
+    {% endif %}
+    {% if task.tmux_session %}
+    <span class="tmux-snippet">
+      tmux: <code>attach -t {{ task.tmux_session }}</code>
+      <button class="tmux-copy" onclick="copyText('tmux attach -t {{ task.tmux_session }}')" title="Copy">⎘</button>
+    </span>
+    {% elif task.session_id %}
+    <span class="tmux-snippet">Claude session: <code>{{ task.session_id[:12] }}…</code></span>
+    {% endif %}
+  </div>
+  {% endif %}
 </div>
 {% endfor %}
 
@@ -209,6 +242,38 @@ function toggleAll(expand) {
   document.querySelectorAll('[id^="toggle-"]').forEach(t => {
     t.textContent = expand ? '▼' : '▶';
   });
+}
+
+async function markDone(id, btn) {
+  btn.disabled = true;
+  btn.textContent = '…';
+  try {
+    await fetch(`http://localhost:8450/tasks/${id}`, {
+      method: 'PATCH',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({status: 'done'}),
+    });
+    btn.textContent = 'Done ✓';
+    btn.style.background = '#6ee7b7';
+    btn.closest('.task-card').querySelector('.badge').textContent = 'done';
+    btn.closest('.task-card').querySelector('.badge').className = 'badge badge-done';
+  } catch(e) {
+    btn.textContent = 'Error';
+    btn.disabled = false;
+  }
+}
+
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch(e) {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand('copy');
+    document.body.removeChild(ta);
+  }
 }
 
 function copyMarkdown() {

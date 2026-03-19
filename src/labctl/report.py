@@ -63,6 +63,17 @@ def _embed_image(path: str) -> str | None:
     return f"data:{mime};base64,{data}"
 
 
+def _vscode_uri(script_path: str | None) -> str | None:
+    if not script_path:
+        return None
+    colon = script_path.find(":")
+    if colon > 0 and not script_path.startswith("/"):
+        host = script_path[:colon]
+        path = script_path[colon + 1:]
+        return f"vscode://vscode-remote/ssh-remote+{host}{path}"
+    return f"vscode://file{script_path}"
+
+
 def _task_to_report_dict(task: dict) -> dict:
     events = db.get_events(task["id"])
     artifacts = db.get_artifacts(task["id"])
@@ -87,6 +98,7 @@ def _task_to_report_dict(task: dict) -> dict:
         "artifacts": rich_artifacts,
         "last_log": last_log,
         "duration": _format_duration(task["created_at"], task.get("updated_at")),
+        "vscode_uri": _vscode_uri(task.get("script_path")),
     }
 
 
