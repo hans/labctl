@@ -17,6 +17,7 @@ timezone = "America/Los_Angeles"
 [reports]
 artifact_embed_mode = "base64"     # "base64" (self-contained) or "filepath"
 default_format = "html"
+keep_days = 30                     # delete reports older than this many days; 0 = keep forever
 
 [cleanup]
 archive_done_after_hours = 24      # auto-archive done tasks after 24h (future)

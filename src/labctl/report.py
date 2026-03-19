@@ -4,12 +4,35 @@ from __future__ import annotations
 
 import base64
 import re
+import tomllib
 from datetime import datetime, timezone
 from pathlib import Path
 
 from jinja2 import Environment, FileSystemLoader
 
 from labctl import db
+
+_CONFIG_PATH = Path.home() / ".labctl" / "config.toml"
+
+
+def _load_reports_config() -> dict:
+    if _CONFIG_PATH.exists():
+        with open(_CONFIG_PATH, "rb") as f:
+            return tomllib.load(f).get("reports", {})
+    return {}
+
+
+def prune_old_reports(keep_days: int) -> list[str]:
+    """Delete report files older than keep_days days. Returns list of deleted filenames."""
+    if keep_days <= 0:
+        return []
+    cutoff = datetime.now(timezone.utc).timestamp() - keep_days * 86400
+    deleted: list[str] = []
+    for p in db.REPORTS_DIR.iterdir():
+        if p.suffix in (".html", ".md") and p.stat().st_mtime < cutoff:
+            p.unlink()
+            deleted.append(p.name)
+    return deleted
 
 
 def _format_duration(created_at: str, updated_at: str | None = None) -> str:
@@ -152,6 +175,10 @@ def generate_report(tasks: list[dict], fmt: str = "html") -> dict:
     else:
         report_path = report_path.with_suffix(".md")
         report_path.write_text(markdown, encoding="utf-8")
+
+    # Auto-prune old reports if configured
+    keep_days = _load_reports_config().get("keep_days", 0)
+    prune_old_reports(keep_days)
 
     return {
         "report_url": f"http://localhost:8450/reports/{report_path.name}",

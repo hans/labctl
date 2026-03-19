@@ -379,6 +379,17 @@ def get_artifacts(task_id: str) -> list[dict]:
     return [dict(r) for r in rows]
 
 
+def get_orphaned_artifacts() -> list[dict]:
+    """Return file/plot artifacts whose path no longer exists on disk."""
+    conn = get_db()
+    rows = conn.execute(
+        "SELECT id, task_id, path, description FROM artifacts"
+        " WHERE artifact_type IN ('plot', 'file') AND path IS NOT NULL"
+    ).fetchall()
+    conn.close()
+    return [dict(r) for r in rows if not Path(r["path"]).exists()]
+
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------

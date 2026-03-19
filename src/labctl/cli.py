@@ -115,6 +115,7 @@ timezone = "America/Los_Angeles"
 [reports]
 artifact_embed_mode = "base64"
 default_format = "html"
+keep_days = 30
 
 [cleanup]
 archive_done_after_hours = 24
@@ -432,6 +433,69 @@ def run(command: tuple[str, ...], name: str, project: str, tmux: str | None, sou
         })
         click.echo(f"❌ Failed (exit {exit_code}) after {elapsed:.1f}s", err=True)
         sys.exit(exit_code)
+
+
+# ---------------------------------------------------------------------------
+# prune
+# ---------------------------------------------------------------------------
+
+@cli.command()
+@click.option("--days", default=None, type=int, help="Delete reports older than N days (default: from config, or 30)")
+@click.option("--dry-run", is_flag=True, help="Show what would be deleted without deleting")
+def prune(days: int | None, dry_run: bool) -> None:
+    """Delete old reports and show orphaned artifact paths.
+
+    Reports older than --days days are deleted. Orphaned artifact paths
+    (registered in the DB but missing from disk) are listed but not deleted.
+    """
+    import tomllib
+    from labctl import db as db_module
+    from labctl.report import prune_old_reports
+
+    # Resolve keep_days
+    if days is None:
+        config_path = db_module.LABCTL_DIR / "config.toml"
+        cfg: dict = {}
+        if config_path.exists():
+            with open(config_path, "rb") as f:
+                cfg = tomllib.load(f).get("reports", {})
+        days = cfg.get("keep_days", 30)
+
+    # Prune reports
+    if days <= 0:
+        click.echo("keep_days is 0 — no reports deleted (keeping forever).")
+    else:
+        if dry_run:
+            from datetime import datetime, timezone
+            cutoff = datetime.now(timezone.utc).timestamp() - days * 86400
+            to_delete = [
+                p.name for p in db_module.REPORTS_DIR.iterdir()
+                if p.suffix in (".html", ".md") and p.stat().st_mtime < cutoff
+            ]
+            if to_delete:
+                click.echo(f"Would delete {len(to_delete)} report(s) (--dry-run):")
+                for name in sorted(to_delete):
+                    click.echo(f"  {name}")
+            else:
+                click.echo(f"No reports older than {days} days to delete.")
+        else:
+            deleted = prune_old_reports(days)
+            if deleted:
+                click.echo(f"Deleted {len(deleted)} report(s):")
+                for name in sorted(deleted):
+                    click.echo(f"  {name}")
+            else:
+                click.echo(f"No reports older than {days} days to delete.")
+
+    # Orphaned artifacts
+    orphans = db_module.get_orphaned_artifacts()
+    if orphans:
+        click.echo(f"\nOrphaned artifact paths ({len(orphans)} — files missing from disk):")
+        for o in orphans:
+            desc = f"  ({o['description']})" if o.get("description") else ""
+            click.echo(f"  {o['path']}  [task: {o['task_id']}]{desc}")
+    else:
+        click.echo("\nNo orphaned artifact paths.")
 
 
 # ---------------------------------------------------------------------------
