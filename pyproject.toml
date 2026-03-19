@@ -28,6 +28,10 @@ dev = [
     "httpx>=0.27",   # required by FastAPI TestClient
     "pytest-anyio>=0.0.0",
 ]
+demo = [
+    "scikit-learn>=1.4",
+    "matplotlib>=3.8",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
