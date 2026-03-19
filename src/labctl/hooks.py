@@ -130,6 +130,7 @@ def _hook_plan_start(session_id: str) -> None:
         "project": project,
         "status": "computing",
         "source": "claude-code",
+        "session_id": session_id,
     })
     if result and result.get("id"):
         _save_session_task(session_id, result["id"])

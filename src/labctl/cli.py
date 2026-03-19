@@ -32,6 +32,14 @@ def _api(method: str, path: str, **kwargs) -> requests.Response:
         sys.exit(1)
 
 
+def _vscode_uri(script_path: str) -> str:
+    colon = script_path.find(":")
+    if colon > 0:
+        host, path = script_path[:colon], script_path[colon + 1:]
+        return f"vscode://vscode-remote/ssh-remote+{host}{path}"
+    return f"vscode://file{script_path}"
+
+
 def _status_icon(status: str) -> str:
     return {
         "pending": "⏸",
@@ -181,7 +189,8 @@ def serve(host: str | None, port: int | None) -> None:
 @click.option("--description", "-d", default=None, help="Task description")
 @click.option("--source", default="cli", help="Source identifier")
 @click.option("--depends-on", default=None, help="Comma-separated task IDs this depends on")
-def add(name: str, project: str, status: str, tmux: str | None, description: str | None, source: str, depends_on: str | None) -> None:
+@click.option("--script", "script_path", default=None, help="Script/notebook path ([HOST:]ABSOLUTE_PATH)")
+def add(name: str, project: str, status: str, tmux: str | None, description: str | None, source: str, depends_on: str | None, script_path: str | None) -> None:
     """Register a new task."""
     body: dict = {"name": name, "project": project, "status": status, "source": source}
     if tmux:
@@ -190,6 +199,8 @@ def add(name: str, project: str, status: str, tmux: str | None, description: str
         body["description"] = description
     if depends_on:
         body["depends_on"] = [x.strip() for x in depends_on.split(",")]
+    if script_path:
+        body["script_path"] = script_path
 
     resp = _api("post", "/tasks", json=body)
     task = resp.json()
@@ -322,6 +333,11 @@ def show(task_id: str) -> None:
         click.echo(f"   Desc: {t['description']}")
     if t.get("tmux_session"):
         click.echo(f"   tmux: {t['tmux_session']}")
+    if t.get("session_id"):
+        click.echo(f"   session_id: {t['session_id']}")
+    if t.get("script_path"):
+        click.echo(f"   script: {t['script_path']}")
+        click.echo(f"   vscode: {_vscode_uri(t['script_path'])}")
     if t.get("depends_on"):
         click.echo(f"   Depends on: {', '.join(t['depends_on'])}")
     click.echo(f"   Created: {t['created_at']}")
@@ -346,6 +362,26 @@ def show(task_id: str) -> None:
             click.echo(f"   - [{a['artifact_type']}] {a.get('description') or ''} — {loc}")
 
     click.echo("")
+
+
+# ---------------------------------------------------------------------------
+# open
+# ---------------------------------------------------------------------------
+
+@cli.command("open")
+@click.argument("task_id")
+def open_task(task_id: str) -> None:
+    """Open a task's script or notebook in VSCode via vscode:// URI."""
+    resp = _api("get", f"/tasks/{task_id}")
+    t = resp.json()
+    script_path = t.get("script_path")
+    if not script_path:
+        click.echo(f"Task {task_id} has no script_path set.", err=True)
+        click.echo("Set it with: labctl add --script HOST:/path/to/script.py", err=True)
+        sys.exit(1)
+    uri = _vscode_uri(script_path)
+    click.echo(uri)
+    click.launch(uri)
 
 
 # ---------------------------------------------------------------------------
@@ -397,10 +433,20 @@ def run(command: tuple[str, ...], name: str, project: str, tmux: str | None, sou
 
     Example: labctl run --name "Ganong summary" --project barakeet -- python ganong.py
     """
+    # Auto-detect script path from command args
+    script_path: str | None = None
+    for arg in command:
+        p = Path(arg)
+        if p.suffix in (".py", ".ipynb"):
+            script_path = str(p.resolve())
+            break
+
     # Register
-    body = {"name": name, "project": project, "status": "computing", "source": source}
+    body: dict = {"name": name, "project": project, "status": "computing", "source": source}
     if tmux:
         body["tmux_session"] = tmux
+    if script_path:
+        body["script_path"] = script_path
 
     resp = _api("post", "/tasks", json=body)
     task_id = resp.json()["id"]

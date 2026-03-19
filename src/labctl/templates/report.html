@@ -106,6 +106,8 @@
   {% for task in attention_tasks %}
   <div class="decision-item">
     <strong>{{ task.id }}</strong>: {{ task.name }}.
+    <a href="http://localhost:8450/dashboard#task-{{ task.id }}"
+       style="font-size:0.75rem;color:#92400e;margin-left:0.5rem;text-decoration:none;white-space:nowrap">→ Dashboard ↗</a>
     {% if task.last_log %}<br><em>{{ task.last_log }}</em>{% endif %}
     {% if task.description and not task.last_log %}<br><em>{{ task.description }}</em>{% endif %}
   </div>

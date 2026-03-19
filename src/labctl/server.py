@@ -63,6 +63,8 @@ def create_task(body: TaskCreate) -> TaskResponse:
         tmux_session=body.tmux_session,
         description=body.description,
         metadata=body.metadata,
+        session_id=body.session_id,
+        script_path=body.script_path,
     )
     return _task_response(task)
 
@@ -106,6 +108,8 @@ def update_task(task_id: str, body: TaskUpdate) -> TaskResponse:
         tmux_session=body.tmux_session,
         metadata=body.metadata,
         source=body.source,
+        session_id=body.session_id,
+        script_path=body.script_path,
     )
 
     if body.status and body.status != existing.get("status"):

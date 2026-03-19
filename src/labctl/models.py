@@ -33,6 +33,8 @@ class TaskCreate(BaseModel):
     tmux_session: str | None = None
     description: str | None = None
     metadata: dict[str, Any] | None = None
+    session_id: str | None = None
+    script_path: str | None = None
 
 
 class TaskUpdate(BaseModel):
@@ -42,6 +44,8 @@ class TaskUpdate(BaseModel):
     tmux_session: str | None = None
     metadata: dict[str, Any] | None = None
     source: str | None = None
+    session_id: str | None = None
+    script_path: str | None = None
 
 
 class TaskResponse(BaseModel):
@@ -58,6 +62,8 @@ class TaskResponse(BaseModel):
     description: str | None = None
     metadata: dict[str, Any] | None = None
     archived_at: str | None = None
+    session_id: str | None = None
+    script_path: str | None = None
 
 
 class TaskDetail(TaskResponse):

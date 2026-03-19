@@ -86,6 +86,31 @@
           </div>
           <div x-show="expanded.has(task.id)" x-collapse>
             <div x-html="renderTaskDetail(task)" class="px-4 pb-3 text-sm text-gray-700 border-t border-gray-100 pt-2"></div>
+            <!-- Action toolbar for waiting-on-me tasks -->
+            <div x-show="expanded.has(task.id)"
+                 class="px-4 pb-3 pt-2 flex flex-wrap items-center gap-2 border-t border-red-50">
+              <button @click="markDone(task.id)"
+                class="bg-green-600 text-white px-3 py-1 rounded text-xs hover:bg-green-700 shrink-0">
+                ✅ Mark Done
+              </button>
+              <a x-show="task.script_path" :href="vsCodeUri(task)"
+                class="bg-indigo-600 text-white px-3 py-1 rounded text-xs hover:bg-indigo-700 shrink-0 no-underline">
+                Open in VSCode
+              </a>
+              <template x-if="task.tmux_session">
+                <span class="flex items-center gap-1 text-xs text-gray-500 min-w-0">
+                  <span class="shrink-0">tmux:</span>
+                  <code class="bg-gray-100 px-1 rounded truncate" x-text="'attach -t ' + task.tmux_session"></code>
+                  <button @click="copyText('tmux attach -t ' + task.tmux_session)"
+                    class="shrink-0 text-gray-400 hover:text-gray-700 ml-1" title="Copy to clipboard">⎘</button>
+                </span>
+              </template>
+              <template x-if="task.session_id && !task.tmux_session">
+                <span class="text-xs text-gray-400">
+                  Claude session: <code class="bg-gray-100 px-1 rounded" x-text="task.session_id"></code>
+                </span>
+              </template>
+            </div>
           </div>
         </div>
       </template>
@@ -283,7 +308,14 @@ function dashboard() {
     },
 
     init() {
-      this.refresh();
+      this.refresh().then(() => {
+        const hash = location.hash.slice(1); // e.g. "task-myid-01"
+        if (hash.startsWith('task-')) {
+          const taskId = hash.slice(5);
+          this.toggleExpand(taskId);
+          setTimeout(() => document.getElementById(hash)?.scrollIntoView({behavior: 'smooth', block: 'start'}), 300);
+        }
+      });
       setInterval(() => this.refresh(), 5000);
     },
 
@@ -425,6 +457,40 @@ function dashboard() {
         html += '<p class="text-gray-400 text-xs">Loading…</p>';
       }
       return html;
+    },
+
+    async markDone(id) {
+      await fetch(`/tasks/${id}`, {
+        method: 'PATCH',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({status: 'done'}),
+      });
+      await this.refresh();
+    },
+
+    vsCodeUri(task) {
+      if (!task.script_path) return '';
+      const colon = task.script_path.indexOf(':');
+      if (colon > 0) {
+        const host = task.script_path.slice(0, colon);
+        const path = task.script_path.slice(colon + 1);
+        return `vscode://vscode-remote/ssh-remote+${host}${path}`;
+      }
+      return `vscode://file${task.script_path}`;
+    },
+
+    async copyText(text) {
+      try {
+        await navigator.clipboard.writeText(text);
+      } catch(e) {
+        // Fallback: select a temporary textarea
+        const el = document.createElement('textarea');
+        el.value = text;
+        document.body.appendChild(el);
+        el.select();
+        document.execCommand('copy');
+        document.body.removeChild(el);
+      }
     },
 
     esc(s) {

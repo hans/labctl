@@ -34,7 +34,9 @@ CREATE TABLE IF NOT EXISTS tasks (
     tmux_session TEXT,
     description TEXT,
     metadata TEXT,          -- JSON blob
-    archived_at TEXT        -- NULL = active; ISO 8601 = archived
+    archived_at TEXT,       -- NULL = active; ISO 8601 = archived
+    session_id TEXT,        -- Claude Code session ID
+    script_path TEXT        -- [HOST:]ABSOLUTE_PATH of responsible script/notebook
 );
 
 CREATE TABLE IF NOT EXISTS task_events (
@@ -87,6 +89,20 @@ def get_db() -> sqlite3.Connection:
     return conn
 
 
+def _migrate_db(conn: sqlite3.Connection) -> None:
+    """Add new columns to existing DBs (idempotent)."""
+    existing = {row[1] for row in conn.execute("PRAGMA table_info(tasks)")}
+    migrations = []
+    if "session_id" not in existing:
+        migrations.append("ALTER TABLE tasks ADD COLUMN session_id TEXT")
+    if "script_path" not in existing:
+        migrations.append("ALTER TABLE tasks ADD COLUMN script_path TEXT")
+    for stmt in migrations:
+        conn.execute(stmt)
+    if migrations:
+        conn.commit()
+
+
 def init_db() -> None:
     LABCTL_DIR.mkdir(exist_ok=True)
     ARTIFACTS_DIR.mkdir(exist_ok=True)
@@ -97,6 +113,7 @@ def init_db() -> None:
     with conn:
         conn.executescript(SCHEMA)
         conn.executescript(STATUS_VIEW)
+    _migrate_db(conn)
     conn.close()
 
 
@@ -159,6 +176,8 @@ def create_task(
     tmux_session: str | None = None,
     description: str | None = None,
     metadata: dict | None = None,
+    session_id: str | None = None,
+    script_path: str | None = None,
 ) -> dict:
     if status not in VALID_STATUSES:
         raise ValueError(f"Invalid status: {status}")
@@ -170,13 +189,14 @@ def create_task(
     with conn:
         conn.execute(
             """INSERT INTO tasks (id, name, project, created_at, updated_at, source,
-               depends_on, tmux_session, description, metadata)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+               depends_on, tmux_session, description, metadata, session_id, script_path)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 task_id, name, project, ts, ts, source,
                 json.dumps(depends_on or []),
                 tmux_session, description,
                 json.dumps(metadata) if metadata else None,
+                session_id, script_path,
             ),
         )
         conn.execute(
@@ -247,6 +267,8 @@ def update_task(
     tmux_session: str | None = None,
     metadata: dict | None = None,
     source: str | None = None,
+    session_id: str | None = None,
+    script_path: str | None = None,
 ) -> dict | None:
     task = get_task(task_id)
     if task is None:
@@ -269,6 +291,12 @@ def update_task(
     if metadata is not None:
         fields.append("metadata = ?")
         values.append(json.dumps(metadata))
+    if session_id is not None:
+        fields.append("session_id = ?")
+        values.append(session_id)
+    if script_path is not None:
+        fields.append("script_path = ?")
+        values.append(script_path)
 
     with conn:
         conn.execute(

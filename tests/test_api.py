@@ -236,3 +236,93 @@ def test_notification_not_sent_for_computing(monkeypatch):
     task = {"id": "t-01", "name": "test", "created_at": "2026-03-18T15:00:00+00:00"}
     result = send_notification(task, "computing")
     assert result is False
+
+
+# ---------------------------------------------------------------------------
+# session_id / script_path fields
+# ---------------------------------------------------------------------------
+
+def test_create_task_with_session_id():
+    resp = client.post("/tasks", json={
+        "name": "Session task",
+        "project": "test",
+        "session_id": "abc-123-session",
+    })
+    assert resp.status_code == 201
+    data = resp.json()
+    assert data["session_id"] == "abc-123-session"
+    assert data["script_path"] is None
+
+
+def test_create_task_with_script_path_remote():
+    resp = client.post("/tasks", json={
+        "name": "Remote script task",
+        "project": "test",
+        "script_path": "myserver:/home/jon/analyses/iris.ipynb",
+    })
+    assert resp.status_code == 201
+    assert resp.json()["script_path"] == "myserver:/home/jon/analyses/iris.ipynb"
+
+
+def test_create_task_with_script_path_local():
+    resp = client.post("/tasks", json={
+        "name": "Local script task",
+        "project": "test",
+        "script_path": "/home/jon/analyses/iris.py",
+    })
+    assert resp.status_code == 201
+    assert resp.json()["script_path"] == "/home/jon/analyses/iris.py"
+
+
+def test_patch_task_sets_script_path():
+    resp = client.post("/tasks", json={"name": "Patch script", "project": "test"})
+    task_id = resp.json()["id"]
+
+    patch_resp = client.patch(f"/tasks/{task_id}", json={"script_path": "host:/path/to/script.py"})
+    assert patch_resp.status_code == 200
+    assert patch_resp.json()["script_path"] == "host:/path/to/script.py"
+
+
+def test_patch_task_sets_session_id():
+    resp = client.post("/tasks", json={"name": "Patch session", "project": "test"})
+    task_id = resp.json()["id"]
+
+    patch_resp = client.patch(f"/tasks/{task_id}", json={"session_id": "sess-xyz"})
+    assert patch_resp.status_code == 200
+    assert patch_resp.json()["session_id"] == "sess-xyz"
+
+
+def test_session_id_and_script_path_returned_in_list():
+    client.post("/tasks", json={
+        "name": "Listed task",
+        "project": "listtest",
+        "session_id": "list-sess",
+        "script_path": "srv:/path/script.py",
+    })
+    tasks = client.get("/tasks?project=listtest").json()
+    assert len(tasks) == 1
+    assert tasks[0]["session_id"] == "list-sess"
+    assert tasks[0]["script_path"] == "srv:/path/script.py"
+
+
+def test_session_id_and_script_path_returned_in_detail():
+    resp = client.post("/tasks", json={
+        "name": "Detail task",
+        "project": "detailtest",
+        "session_id": "detail-sess",
+        "script_path": "host:/detail/script.py",
+    })
+    task_id = resp.json()["id"]
+
+    detail = client.get(f"/tasks/{task_id}").json()
+    assert detail["session_id"] == "detail-sess"
+    assert detail["script_path"] == "host:/detail/script.py"
+
+
+def test_db_migration_is_idempotent():
+    """Running _migrate_db twice should not raise."""
+    from labctl import db as db_module
+    conn = db_module.get_db()
+    db_module._migrate_db(conn)  # first call already ran in init_db
+    db_module._migrate_db(conn)  # second call should be a no-op
+    conn.close()
