@@ -1,0 +1,22 @@
+[server]
+host = "127.0.0.1"
+port = 8450
+
+[notifications]
+enabled = true
+ntfy_topic = "labctl-yourname"     # pick a unique topic on ntfy.sh
+ntfy_server = "https://ntfy.sh"
+notify_on = ["waiting-on-me", "failed"]
+include_last_log = true
+
+[dashboard]
+refresh_interval_seconds = 5
+default_project = ""               # empty = show all projects
+timezone = "America/Los_Angeles"
+
+[reports]
+artifact_embed_mode = "base64"     # "base64" (self-contained) or "filepath"
+default_format = "html"
+
+[cleanup]
+archive_done_after_hours = 24      # auto-archive done tasks after 24h (future)

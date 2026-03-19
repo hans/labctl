@@ -1,0 +1,535 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>labctl dashboard</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
+  <style>
+    [x-cloak] { display: none !important; }
+    .status-badge {
+      @apply inline-block text-xs font-semibold px-2 py-0.5 rounded-full;
+    }
+    .flash-new {
+      animation: flash-attention 1.5s ease-out;
+    }
+    @keyframes flash-attention {
+      0%   { background-color: #fef08a; }
+      100% { background-color: transparent; }
+    }
+    .drop-target-active {
+      @apply ring-2 ring-blue-400 bg-blue-50;
+    }
+    .dragging-over {
+      @apply opacity-50;
+    }
+  </style>
+</head>
+<body class="bg-gray-50 text-gray-900 min-h-screen" x-data="dashboard()" x-init="init()" x-cloak>
+
+<!-- Header -->
+<header class="bg-white border-b border-gray-200 px-6 py-3 flex items-center justify-between sticky top-0 z-10">
+  <div class="flex items-center gap-4">
+    <h1 class="text-lg font-semibold text-gray-900">labctl</h1>
+    <span class="text-xs text-gray-400" x-text="lastUpdated ? 'updated ' + lastUpdated : ''"></span>
+    <span x-show="loading" class="text-xs text-blue-500 animate-pulse">refreshing…</span>
+  </div>
+  <div class="flex items-center gap-3">
+    <select x-model="filterProject" @change="applyFilter()"
+      class="text-sm border border-gray-200 rounded px-2 py-1 bg-white">
+      <option value="">All projects</option>
+      <template x-for="p in projects" :key="p">
+        <option :value="p" x-text="p"></option>
+      </template>
+    </select>
+    <button @click="reportSelected()"
+      x-show="selected.length > 0"
+      class="text-sm bg-indigo-600 text-white px-3 py-1 rounded hover:bg-indigo-700">
+      Report (<span x-text="selected.length"></span> selected)
+    </button>
+    <button @click="reportVisible()"
+      class="text-sm bg-gray-700 text-white px-3 py-1 rounded hover:bg-gray-800">
+      Report all visible
+    </button>
+  </div>
+</header>
+
+<!-- Main -->
+<main class="max-w-5xl mx-auto px-4 py-6 space-y-6">
+
+  <!-- NEEDS YOUR ATTENTION -->
+  <section x-show="attentionTasks.length > 0">
+    <h2 class="text-sm font-bold uppercase tracking-wide text-red-600 mb-2">
+      🔴 Needs Your Attention (<span x-text="attentionTasks.length"></span>)
+    </h2>
+    <div class="space-y-1">
+      <template x-for="task in attentionTasks" :key="task.id">
+        <div :id="'task-' + task.id"
+          class="bg-white border border-red-100 rounded-lg shadow-sm"
+          :class="{ 'flash-new': task._isNew }"
+          draggable="true"
+          @dragstart="dragStart(task, $event)"
+          @dragover.prevent="dragOver(task, $event)"
+          @dragleave="dragLeave(task, $event)"
+          @drop.prevent="drop(task, $event)">
+          <div class="flex items-center px-4 py-2 cursor-pointer gap-3" @click="toggleExpand(task.id)">
+            <input type="checkbox" :value="task.id" x-model="selected" @click.stop class="rounded">
+            <span class="text-red-500 text-sm">🔴</span>
+            <code class="text-xs text-gray-500 w-44 shrink-0" x-text="task.id"></code>
+            <span class="font-medium flex-1" x-text="task.name"></span>
+            <span class="text-xs text-gray-400" x-text="sinceUpdated(task)"></span>
+            <span x-show="(task.depends_on || []).length > 0"
+              class="text-xs text-gray-400 italic">
+              ↳ <span x-text="(task.depends_on||[]).join(', ')"></span>
+            </span>
+          </div>
+          <div x-show="expanded.has(task.id)" x-collapse>
+            <div x-html="renderTaskDetail(task)" class="px-4 pb-3 text-sm text-gray-700 border-t border-gray-100 pt-2"></div>
+          </div>
+        </div>
+      </template>
+    </div>
+  </section>
+
+  <!-- COMPUTING -->
+  <section x-show="computingTasks.length > 0">
+    <h2 class="text-sm font-bold uppercase tracking-wide text-amber-600 mb-2">
+      ⏳ Computing (<span x-text="computingTasks.length"></span>)
+    </h2>
+    <div class="space-y-1">
+      <template x-for="task in computingTasks" :key="task.id">
+        <div :id="'task-' + task.id"
+          class="bg-white border border-amber-100 rounded-lg shadow-sm"
+          draggable="true"
+          @dragstart="dragStart(task, $event)"
+          @dragover.prevent="dragOver(task, $event)"
+          @dragleave="dragLeave(task, $event)"
+          @drop.prevent="drop(task, $event)">
+          <div class="flex items-center px-4 py-2 cursor-pointer gap-3" @click="toggleExpand(task.id)">
+            <input type="checkbox" :value="task.id" x-model="selected" @click.stop class="rounded">
+            <span class="text-amber-500 text-sm">⏳</span>
+            <code class="text-xs text-gray-500 w-44 shrink-0" x-text="task.id"></code>
+            <span class="font-medium flex-1" x-text="task.name"></span>
+            <span class="text-xs text-gray-400" x-text="sinceCreated(task)"></span>
+            <span x-show="(task.depends_on || []).length > 0"
+              class="text-xs text-gray-400 italic">
+              ↳ <span x-text="(task.depends_on||[]).join(', ')"></span>
+            </span>
+          </div>
+          <div x-show="expanded.has(task.id)" x-collapse>
+            <div x-html="renderTaskDetail(task)" class="px-4 pb-3 text-sm text-gray-700 border-t border-gray-100 pt-2"></div>
+          </div>
+        </div>
+      </template>
+    </div>
+  </section>
+
+  <!-- WAITING ON CLAUDE -->
+  <section x-show="claudeTasks.length > 0">
+    <h2 class="text-sm font-bold uppercase tracking-wide text-purple-600 mb-2">
+      🤖 Waiting on Claude (<span x-text="claudeTasks.length"></span>)
+    </h2>
+    <div class="space-y-1">
+      <template x-for="task in claudeTasks" :key="task.id">
+        <div :id="'task-' + task.id"
+          class="bg-white border border-purple-100 rounded-lg shadow-sm"
+          draggable="true"
+          @dragstart="dragStart(task, $event)"
+          @dragover.prevent="dragOver(task, $event)"
+          @dragleave="dragLeave(task, $event)"
+          @drop.prevent="drop(task, $event)">
+          <div class="flex items-center px-4 py-2 cursor-pointer gap-3" @click="toggleExpand(task.id)">
+            <input type="checkbox" :value="task.id" x-model="selected" @click.stop class="rounded">
+            <span class="text-purple-500 text-sm">🤖</span>
+            <code class="text-xs text-gray-500 w-44 shrink-0" x-text="task.id"></code>
+            <span class="font-medium flex-1" x-text="task.name"></span>
+            <span class="text-xs text-gray-400" x-text="sinceCreated(task)"></span>
+          </div>
+          <div x-show="expanded.has(task.id)" x-collapse>
+            <div x-html="renderTaskDetail(task)" class="px-4 pb-3 text-sm text-gray-700 border-t border-gray-100 pt-2"></div>
+          </div>
+        </div>
+      </template>
+    </div>
+  </section>
+
+  <!-- BLOCKED -->
+  <section x-show="blockedTasks.length > 0">
+    <h2 class="text-sm font-bold uppercase tracking-wide text-gray-500 mb-2">
+      🚫 Blocked (<span x-text="blockedTasks.length"></span>)
+    </h2>
+    <div class="space-y-1">
+      <template x-for="task in blockedTasks" :key="task.id">
+        <div :id="'task-' + task.id"
+          class="bg-white border border-gray-200 rounded-lg shadow-sm"
+          draggable="true"
+          @dragstart="dragStart(task, $event)"
+          @dragover.prevent="dragOver(task, $event)"
+          @dragleave="dragLeave(task, $event)"
+          @drop.prevent="drop(task, $event)">
+          <div class="flex items-center px-4 py-2 cursor-pointer gap-3" @click="toggleExpand(task.id)">
+            <input type="checkbox" :value="task.id" x-model="selected" @click.stop class="rounded">
+            <span class="text-gray-400 text-sm">🚫</span>
+            <code class="text-xs text-gray-500 w-44 shrink-0" x-text="task.id"></code>
+            <span class="font-medium flex-1" x-text="task.name"></span>
+            <span x-show="(task.depends_on || []).length > 0" class="text-xs text-gray-400 italic">
+              blocked by: <span x-text="(task.depends_on||[]).join(', ')"></span>
+            </span>
+          </div>
+        </div>
+      </template>
+    </div>
+  </section>
+
+  <!-- DONE TODAY -->
+  <section x-show="doneTasks.length > 0">
+    <div class="flex items-center justify-between mb-2">
+      <h2 class="text-sm font-bold uppercase tracking-wide text-green-600">
+        ✅ Done Today (<span x-text="doneTasks.length"></span>)
+      </h2>
+      <button @click="showDone = !showDone"
+        class="text-xs text-gray-400 hover:text-gray-600"
+        x-text="showDone ? 'collapse' : 'expand'">
+      </button>
+    </div>
+    <div x-show="showDone" class="space-y-1">
+      <template x-for="task in doneTasks" :key="task.id">
+        <div class="bg-white border border-green-100 rounded-lg shadow-sm opacity-75">
+          <div class="flex items-center px-4 py-2 gap-3 cursor-pointer" @click="toggleExpand(task.id)">
+            <input type="checkbox" :value="task.id" x-model="selected" @click.stop class="rounded">
+            <span class="text-green-500 text-sm">✅</span>
+            <code class="text-xs text-gray-400 w-44 shrink-0" x-text="task.id"></code>
+            <span class="text-gray-500 flex-1" x-text="task.name"></span>
+            <span class="text-xs text-gray-400" x-text="sinceUpdated(task)"></span>
+          </div>
+        </div>
+      </template>
+    </div>
+    <div class="mt-3 flex gap-2">
+      <button @click="reportStatus('waiting-on-me,done')"
+        class="text-xs bg-indigo-50 text-indigo-700 px-3 py-1.5 rounded hover:bg-indigo-100 border border-indigo-200">
+        Generate Report: waiting-on-me + done
+      </button>
+      <button @click="reportStatus('done')"
+        class="text-xs bg-green-50 text-green-700 px-3 py-1.5 rounded hover:bg-green-100 border border-green-200">
+        All done today
+      </button>
+    </div>
+  </section>
+
+  <!-- Empty state -->
+  <div x-show="allTasks.length === 0 && !loading" class="text-center py-16 text-gray-400">
+    <p class="text-2xl mb-2">🔬</p>
+    <p class="text-sm">No active tasks. Register one with <code class="bg-gray-100 px-1 rounded">labctl add</code></p>
+  </div>
+
+  <!-- Timeline -->
+  <section x-show="timeline.length > 0">
+    <h2 class="text-sm font-bold uppercase tracking-wide text-gray-500 mb-2">
+      Timeline (last 2 hours)
+    </h2>
+    <div class="bg-white border border-gray-200 rounded-lg p-4 font-mono text-xs space-y-0.5 max-h-48 overflow-y-auto">
+      <template x-for="entry in timeline" :key="entry.key">
+        <div class="flex gap-3 text-gray-600">
+          <span class="text-gray-400 shrink-0" x-text="entry.time"></span>
+          <span>──</span>
+          <span x-text="entry.text"></span>
+        </div>
+      </template>
+    </div>
+  </section>
+
+</main>
+
+<!-- Drag-drop help tooltip -->
+<div class="fixed bottom-4 right-4 text-xs text-gray-400 bg-white border border-gray-200 rounded px-3 py-2 shadow-sm">
+  Drag a task onto another to set dependency
+</div>
+
+<script>
+function dashboard() {
+  return {
+    allTasks: [],
+    filteredTasks: [],
+    filterProject: '',
+    selected: [],
+    expanded: new Set(),
+    showDone: false,
+    loading: false,
+    lastUpdated: '',
+    draggedTask: null,
+    timeline: [],
+    prevTaskIds: new Set(),
+
+    get projects() {
+      return [...new Set(this.allTasks.map(t => t.project))].sort();
+    },
+    get attentionTasks() {
+      return this.filteredTasks.filter(t => t.status === 'waiting-on-me');
+    },
+    get computingTasks() {
+      return this.filteredTasks.filter(t => t.status === 'computing' || t.status === 'pending');
+    },
+    get claudeTasks() {
+      return this.filteredTasks.filter(t => t.status === 'waiting-on-claude');
+    },
+    get blockedTasks() {
+      return this.filteredTasks.filter(t => t.status === 'blocked');
+    },
+    get doneTasks() {
+      const cutoff = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+      return this.filteredTasks.filter(t => (t.status === 'done' || t.status === 'failed') && t.updated_at >= cutoff);
+    },
+
+    init() {
+      this.refresh();
+      setInterval(() => this.refresh(), 5000);
+    },
+
+    async refresh() {
+      this.loading = true;
+      try {
+        const params = new URLSearchParams();
+        if (this.filterProject) params.set('project', this.filterProject);
+        // Fetch active + recently done tasks
+        const [activeResp, doneResp] = await Promise.all([
+          fetch('/tasks?' + params + '&status=pending,computing,waiting-on-claude,waiting-on-me,blocked'),
+          fetch('/tasks?' + params + '&status=done,failed'),
+        ]);
+        const active = await activeResp.json();
+        const done = await doneResp.json();
+        const all = [...active, ...done];
+
+        // Mark newly appeared attention tasks
+        const nowIds = new Set(all.map(t => t.id));
+        all.forEach(t => {
+          const isNew = !this.prevTaskIds.has(t.id) && t.status === 'waiting-on-me';
+          t._isNew = isNew;
+        });
+        this.prevTaskIds = nowIds;
+
+        this.allTasks = all;
+        this.applyFilter();
+        this.buildTimeline(all);
+
+        const now = new Date();
+        this.lastUpdated = now.toLocaleTimeString();
+      } catch (e) {
+        console.error('Refresh failed:', e);
+      } finally {
+        this.loading = false;
+      }
+    },
+
+    applyFilter() {
+      if (!this.filterProject) {
+        this.filteredTasks = this.allTasks;
+      } else {
+        this.filteredTasks = this.allTasks.filter(t => t.project === this.filterProject);
+      }
+    },
+
+    buildTimeline(tasks) {
+      // Build a flat list of recent events from task data
+      // We only have task-level data here; for detailed events we'd need per-task fetches.
+      // Instead, derive from status_since and updated_at.
+      const cutoff = Date.now() - 2 * 60 * 60 * 1000;
+      const entries = [];
+      tasks.forEach(t => {
+        if (t.status_since && new Date(t.status_since).getTime() > cutoff) {
+          entries.push({
+            ts: t.status_since,
+            time: new Date(t.status_since).toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'}),
+            text: `${t.id} → ${t.status}`,
+            key: t.id + t.status_since,
+          });
+        }
+        if (t.created_at && new Date(t.created_at).getTime() > cutoff) {
+          entries.push({
+            ts: t.created_at,
+            time: new Date(t.created_at).toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'}),
+            text: `${t.id} created (${t.status})`,
+            key: t.id + 'created',
+          });
+        }
+      });
+      entries.sort((a, b) => b.ts.localeCompare(a.ts));
+      // Deduplicate
+      const seen = new Set();
+      this.timeline = entries.filter(e => {
+        if (seen.has(e.key)) return false;
+        seen.add(e.key);
+        return true;
+      }).slice(0, 30);
+    },
+
+    toggleExpand(id) {
+      if (this.expanded.has(id)) {
+        this.expanded.delete(id);
+      } else {
+        this.expanded.add(id);
+        // Lazy-load detail
+        this.loadDetail(id);
+      }
+      this.expanded = new Set(this.expanded); // trigger reactivity
+    },
+
+    taskDetails: {},
+    async loadDetail(id) {
+      if (this.taskDetails[id]) return;
+      try {
+        const resp = await fetch(`/tasks/${id}`);
+        this.taskDetails[id] = await resp.json();
+      } catch(e) {}
+    },
+
+    renderTaskDetail(task) {
+      const detail = this.taskDetails[task.id];
+      let html = '';
+      if (task.description) {
+        html += `<p class="text-gray-600 mb-2">${this.esc(task.description)}</p>`;
+      }
+      if (task.tmux_session) {
+        html += `<p class="text-xs text-gray-400 mb-1">tmux: <code>${this.esc(task.tmux_session)}</code></p>`;
+      }
+      if (detail) {
+        const logs = detail.events.filter(e => e.event_type === 'log').slice(-5);
+        if (logs.length) {
+          html += '<div class="mt-1 space-y-0.5">';
+          logs.forEach(e => {
+            html += `<p class="text-gray-500 text-xs border-l-2 border-gray-200 pl-2">${this.esc(e.content || '')}</p>`;
+          });
+          html += '</div>';
+        }
+        const plots = detail.artifacts.filter(a => a.artifact_type === 'plot' && a.path);
+        if (plots.length) {
+          html += '<div class="mt-2 flex flex-wrap gap-2">';
+          plots.forEach(a => {
+            html += `<img src="/artifacts/${this.esc(a.path?.split('/').slice(-2).join('/') || '')}"
+              alt="${this.esc(a.description || 'plot')}"
+              class="h-24 rounded border border-gray-200 cursor-pointer"
+              title="${this.esc(a.description || '')}">`;
+          });
+          html += '</div>';
+        }
+        const texts = detail.artifacts.filter(a => a.artifact_type === 'text' && a.content);
+        if (texts.length) {
+          html += '<div class="mt-2 space-y-1">';
+          texts.forEach(a => {
+            html += `<blockquote class="border-l-4 border-indigo-200 pl-3 text-gray-600 text-xs italic">${this.esc(a.content || '')}</blockquote>`;
+          });
+          html += '</div>';
+        }
+      } else {
+        html += '<p class="text-gray-400 text-xs">Loading…</p>';
+      }
+      return html;
+    },
+
+    esc(s) {
+      return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+    },
+
+    sinceCreated(task) {
+      return this.relTime(task.created_at);
+    },
+    sinceUpdated(task) {
+      return this.relTime(task.updated_at || task.status_since);
+    },
+    relTime(iso) {
+      if (!iso) return '';
+      const diff = Math.floor((Date.now() - new Date(iso).getTime()) / 1000);
+      if (diff < 60) return `${diff}s ago`;
+      if (diff < 3600) return `${Math.floor(diff/60)}m ago`;
+      return `${Math.floor(diff/3600)}h ago`;
+    },
+
+    // Drag-and-drop dependency management
+    dragStart(task, evt) {
+      this.draggedTask = task;
+      evt.dataTransfer.effectAllowed = 'link';
+      evt.dataTransfer.setData('text/plain', task.id);
+    },
+    dragOver(task, evt) {
+      if (this.draggedTask && this.draggedTask.id !== task.id) {
+        evt.currentTarget.classList.add('drop-target-active');
+        evt.dataTransfer.dropEffect = 'link';
+      }
+    },
+    dragLeave(task, evt) {
+      evt.currentTarget.classList.remove('drop-target-active');
+    },
+    async drop(targetTask, evt) {
+      evt.currentTarget.classList.remove('drop-target-active');
+      if (!this.draggedTask || this.draggedTask.id === targetTask.id) return;
+
+      const sourceId = this.draggedTask.id;
+      this.draggedTask = null;
+
+      // Add sourceId to targetTask's depends_on
+      const current = targetTask.depends_on || [];
+      if (current.includes(sourceId)) return;
+
+      const newDeps = [...current, sourceId];
+      try {
+        await fetch(`/tasks/${targetTask.id}`, {
+          method: 'PATCH',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({depends_on: newDeps}),
+        });
+        // Update local state immediately
+        targetTask.depends_on = newDeps;
+        // If target isn't already blocked, set it to blocked
+        if (targetTask.status !== 'done' && targetTask.status !== 'failed') {
+          await fetch(`/tasks/${targetTask.id}`, {
+            method: 'PATCH',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({status: 'blocked'}),
+          });
+        }
+        await this.refresh();
+      } catch(e) {
+        console.error('Failed to update dependency:', e);
+      }
+    },
+
+    // Report generation
+    async reportSelected() {
+      if (!this.selected.length) return;
+      await this.generateReport({task_ids: this.selected});
+    },
+    async reportVisible() {
+      const ids = this.filteredTasks.map(t => t.id);
+      if (!ids.length) return;
+      await this.generateReport({task_ids: ids});
+    },
+    async reportStatus(statusStr) {
+      const project = this.filterProject || undefined;
+      const body = {statuses: statusStr.split(','), format: 'html'};
+      if (project) body.project = project;
+      await this.generateReport(body);
+    },
+    async generateReport(body) {
+      try {
+        const resp = await fetch('/reports', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({format: 'html', ...body}),
+        });
+        if (!resp.ok) {
+          const err = await resp.json();
+          alert('Report error: ' + (err.detail || 'unknown'));
+          return;
+        }
+        const result = await resp.json();
+        window.open(result.report_url, '_blank');
+      } catch(e) {
+        alert('Failed to generate report: ' + e.message);
+      }
+    },
+  };
+}
+</script>
+</body>
+</html>
